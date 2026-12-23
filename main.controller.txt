@@ -1,0 +1,440 @@
+import Fragment from "sap/ui/core/Fragment";
+import Controller from "sap/ui/core/mvc/Controller";
+import MessageToast from "sap/m/MessageToast";
+import MessageBox from "sap/m/MessageBox";
+import Filter from "sap/ui/model/Filter";
+import FilterOperator from "sap/ui/model/FilterOperator";
+import JSONModel from "sap/ui/model/json/JSONModel";
+import Integer from "sap/ui/model/type/Integer";
+import Spreadsheet from "sap/ui/export/Spreadsheet";
+import { EdmType } from "sap/ui/export/library";
+
+/**
+ * @namespace com.lhm.d4f.mmattachmentupload.controller
+ */
+
+export interface ErrorDetail {
+    code: String,
+    message: String,
+    longtextUrl: String;
+}
+export default class Main extends Controller {
+    oPopover: null
+    forceUpdateFilter: boolean = true
+    aSelectedItems: []
+
+    public oViewData: {
+        TotalSelectedItems: number;
+        testItems: undefined
+    }
+
+    public onInit(): void {
+        this.byId("idmainbutton").setProperty("type", "Emphasized");
+        this.byId("idFooterStapelOngoingBtn").setProperty("type", "Emphasized");
+
+        this.oViewData = {
+            TotalSelectedItems: 0,
+            testItems: undefined
+        };
+    }
+
+    public onSearch(oEvent: Object): void {
+        if (oEvent.getParameters().refreshButtonPressed) {
+            this.handleRefresh();
+        } else {
+            var aTableSearchState = [];
+            var sQuery = oEvent.getParameter("query");
+
+            if (sQuery && sQuery.length > 0) {
+                aTableSearchState = [
+                    new Filter("Rechnungsnummer", FilterOperator.Contains, sQuery),
+                    new Filter("Laufnummer", FilterOperator.Contains, sQuery),
+                    new Filter("BearbeiterText", FilterOperator.Contains, sQuery),
+                    new Filter("Bearbeiternummer", FilterOperator.Contains, sQuery),
+                    new Filter("LieferantText", FilterOperator.Contains, sQuery),
+                    new Filter("LieferantNummer", FilterOperator.Contains, sQuery),
+                    new Filter("Betrag", FilterOperator.Contains, sQuery),
+                    new Filter("Bukrs", FilterOperator.Contains, sQuery)
+                ];
+            }
+            this._applySearch(aTableSearchState);
+        }
+    }
+
+    public onFilterInEdit(oEvent: Object): void {
+        this.byId("filterbar").fireFilterChange(oEvent);
+    }
+
+    public onFilterApproval(oEvent: Object): void {
+        this.byId("filterbar").fireFilterChange(oEvent);
+    }
+
+    public onFilterCreatedOnChange(oEvent: Object): void {
+        this.byId("filterbar").fireFilterChange(oEvent);
+    }
+
+    public onUpdateFinished(oEvent: Object): void {
+        oEvent.getSource().removeSelections(true);
+        const aObjectData = oEvent.getSource().getBinding("items").getContexts()?.map(context => context.getObject());
+        const recordsExist = aObjectData.length ? true : false;
+        if (recordsExist) {
+            this.getView().setModel(new JSONModel({
+                selected: 0,
+                total: aObjectData.length
+            }), "CountModel")
+        }
+        if (recordsExist && this.forceUpdateFilter) {
+            this._initFilterModel(aObjectData);
+            this._initFilters();
+        }
+    }
+
+    public async onTitleClicked(oEvent: Object): void {
+        const sBelnr = oEvent.getSource().getBindingContext().getProperty("Rechnungsnummer");
+        const sGjahr = oEvent.getSource().getBindingContext().getProperty("Gjahr");
+
+        const oService = await sap.ushell.Container.getServiceAsync("CrossApplicationNavigation");
+
+        const sHref = await oService.hrefForExternalAsync({
+            target: {
+                semanticObject: "SupplierInvoice",
+                action: "display"
+            },
+
+            params: {
+                "SupplierInvoice": sBelnr,
+                "FiscalYear": sGjahr
+            }
+        });
+
+        const sLink = `${document.location.href.split('#')[0]}${sHref}`;
+
+        window.open(sLink, "_self");
+
+    }
+
+    private async _initFilters(): void {
+
+        const sLoggedInUser = await sap.ushell.Container.getServiceAsync("UserInfo");
+
+        this.byId("filterBearbeiterMultiComboBox").setValue([[sLoggedInUser.getId()]]);
+        this.byId("filterBearbeiterMultiComboBox").fireChange();
+
+
+        this.byId("list").setVisible(true)
+    }
+
+    private _initFilterModel(aListData: Array<Object>): void {
+        this.forceUpdateFilter = false; //Flag zurücksetzen
+        const _prepareFilter = function (sFilterItemKey) {
+
+            return [...new Map(aListData.map(entry => {
+                let oFilterEntry = {};
+                oFilterEntry[sFilterItemKey] = entry[sFilterItemKey];
+                return oFilterEntry;
+            }).map((item) => [item[sFilterItemKey], item])).values()];
+        };
+        const oFilterData = {
+            "Rechnungsnummer": _prepareFilter("Rechnungsnummer"),
+            "Laufnummer": _prepareFilter("Laufnummer"),
+            "Bukrs": _prepareFilter("Bukrs"),
+            "Bearbeiternummer": _prepareFilter("Bearbeiternummer"),
+        };
+
+        const oFilterModel = new JSONModel(oFilterData);
+        this.byId("filterbar").setModel(oFilterModel, "Filter");
+
+    }
+
+    private _applySearch(aTableSearchState: Array<Filter>): void {
+        const oList = this.byId("list");
+        oList.getBinding("items").filter(new Filter(aTableSearchState, false), "Application");
+    }
+
+    public handleSelectAll(oEvent: Object): void {
+        if (oEvent.getParameter("selected")) {
+            this.byId("list").selectAll();
+        } else {
+            this.byId("list").removeSelections();
+        }
+        this.byId("list").fireSelectionChange();
+        this.byId("idmainbutton").setProperty("type", "Emphasized");
+    }
+
+    public handleSelectionChange(): void {
+        const iSelected = this.byId("list").getSelectedItems()
+            .filter(listItem => listItem.getSelected()).length;
+        this.getView().getModel("CountModel").setProperty("/selected", iSelected)
+        const bShowFooter = iSelected > 1 ? true : false;
+        this.byId("page").setShowFooter(bShowFooter);
+
+        this.byId("idmainbutton").setProperty("visible", bShowFooter);
+        this.countSelectedItems(iSelected);
+        this.oViewData.TotalSelectedItems = iSelected;
+    }
+
+    public onFilter(oEvent: Object): void {
+        this.byId("filterbar").fireFilterChange(oEvent);
+    }
+
+    public onFilterChange(oEvent: Object): void {
+        let aFilterCollection = [];
+        const aAllFilterItems = oEvent.getSource().getAllFilterItems().reduce(function (aResult, oFilterItem) {
+            let fieldData;
+            if (oFilterItem.getControl().getSelectedKeys) {
+                fieldData = oFilterItem.getControl().getSelectedKeys()
+            } else if (oFilterItem.getControl()._oDateRange) {
+                fieldData = {
+                    range: [
+                        oFilterItem.getControl()._oDateRange?.getProperty("startDate"),
+                        oFilterItem.getControl()._oDateRange?.getProperty("endDate")
+                    ].filter(oDate => oDate !== undefined)
+                };
+            }
+            else if (oFilterItem.getControl().getValue) {
+                fieldData = oFilterItem.getControl().getValue();
+            }
+            else if (oFilterItem.getControl().getSelectedKey) {
+                fieldData = oFilterItem.getControl().getSelectedKey();
+            } else if (oFilterItem.getControl().getSelected !== undefined) {
+                fieldData = oFilterItem.getControl().getSelected();
+            }
+
+            aResult.push({
+                groupName: oFilterItem.getGroupName(),
+                fieldName: oFilterItem.getName(),
+                fieldData: fieldData
+            });
+
+            return aResult;
+        }, []);
+
+        aAllFilterItems.filter(filterItem => filterItem.fieldData.length || filterItem.fieldData.range?.length || filterItem.fieldData === true || filterItem.fieldData === false).forEach(oFilterInUse => {
+            let aCombinedFilters = [];
+            if (oFilterInUse.fieldData.range) {
+                const dBeginRangeDate = oFilterInUse.fieldData.range[0]
+                const dEndRangeDate = oFilterInUse.fieldData.range[1]
+                const oDateCustomFilter = new Filter({
+                    path: oFilterInUse.fieldName,
+                    test: (sDateValue: string): boolean => {
+                        const dErdat = new Date();
+                        dErdat.setFullYear(parseInt(sDateValue.slice(0, 4)));
+                        dErdat.setMonth(parseInt(sDateValue.slice(4, 6)) - 1);
+                        dErdat.setDate(parseInt(sDateValue.slice(6, 8)));
+                        return dErdat >= dBeginRangeDate && dErdat <= dEndRangeDate ? true : false;
+                    }
+                });
+                aCombinedFilters.push(oDateCustomFilter);
+            }
+            else if (oFilterInUse.fieldName === "InBearbeitung") {
+                const bInBearbeitung = oFilterInUse.fieldData === "true" ? true : oFilterInUse.fieldData === "false" ? false : undefined;
+                if (bInBearbeitung !== undefined) aCombinedFilters.push(new Filter(oFilterInUse.fieldName, FilterOperator.EQ, bInBearbeitung));
+            }
+            else if (oFilterInUse.fieldName === "Anordnungsstatus") {
+                const sAnordnungsstatus = oFilterInUse.fieldData;
+                if (sAnordnungsstatus !== "Alle") aCombinedFilters.push(new Filter(oFilterInUse.fieldName, FilterOperator.EQ, sAnordnungsstatus));
+
+            }
+            else if (Array.isArray(oFilterInUse.fieldData)) {
+                oFilterInUse.fieldData.forEach(filterVal => {
+                    if (filterVal) {
+                        aCombinedFilters.push(new Filter(oFilterInUse.fieldName, FilterOperator.Contains, filterVal));
+                    }
+                });
+            }
+            else {
+                aCombinedFilters.push(new Filter(oFilterInUse.fieldName, FilterOperator.Contains, oFilterInUse.fieldData.replaceAll("*", "")));
+            }
+            if (aCombinedFilters.length) aFilterCollection.push(new Filter(aCombinedFilters, false));
+        });
+
+        this.byId("list").getBinding("items").filter(new Filter(aFilterCollection, true));
+    }
+
+    public async onUploadPress(oEvent?: Object, sPlacement?: String): Promise<void> {
+        const oButton = oEvent.getSource();
+        this.aSelectedItems = this.byId("list").getSelectedItems();
+        if (!this.aSelectedItems.length) this.aSelectedItems.push(oButton.getParent().getParent().getParent());
+
+
+        if (!this.oPopover) {
+            this.oPopover = await Fragment.load({
+                name: "com/lhm/d4f/mmattachmentupload/view/fragments/UploadDialog",
+                controller: this
+            });
+
+            this.getView().addDependent(this.oPopover);
+
+        }
+        this.oPopover.setPlacement(sPlacement);
+        this.oPopover.openBy(oButton);
+    }
+
+    public onClosePopover(): void {
+        this.oPopover.close();
+    }
+
+    public async onExecuteUpload(oEvent?: Object): void {
+        this.oPopover.setBusy(true)
+        const oFileUploader = sap.ui.getCore().byId("fileUploader");
+        const sDocType = sap.ui.getCore().byId("selectType").getSelectedKey();
+        const xlsDomRef = oFileUploader.getDomRef("fu");
+        const oFile = xlsDomRef.files[0];
+        if (oFile) {
+            let sBelnrs = "";
+
+            this.aSelectedItems.forEach(oItem => {
+
+                const oItmObj = oItem.getBindingContext().getObject();
+                sBelnrs = sBelnrs + oItmObj.Rechnungsnummer + oItmObj.Gjahr + "-" + sDocType + "|"
+            });
+
+            sBelnrs = sBelnrs.slice(0, -1);
+
+            const oHeaderToken = new sap.ui.unified.FileUploaderParameter({
+                name: "x-csrf-token",
+                value: oEvent.getSource().getModel().getSecurityToken()
+            });
+            const oHeaderSlug = new sap.ui.unified.FileUploaderParameter({
+                name: "slug",
+                value: sBelnrs
+            });
+
+
+            oFileUploader.removeAllHeaderParameters();
+            oFileUploader.addHeaderParameter(oHeaderToken);
+            oFileUploader.addHeaderParameter(oHeaderSlug);
+            oFileUploader.upload();
+
+        }
+        this.byId("idmainbutton").setProperty("visible", false);
+        this.byId("idFooterStapelOngoingBtn").setProperty("visible", true);
+    }
+
+
+
+    public onUploadFinished(oEvent): void {
+        this.oPopover.setBusy(false)
+        const sResponse = oEvent.getParameter("response");
+        const sResponseRaw = oEvent.getParameter("responseRaw")
+        if (sResponse.includes("error")) {
+            MessageBox.error("Bitte prüfen Sie die hochgeladenen fehlerhaften Rechnungen in der Transaktion MIR4 im Änderungsmodus!")
+        } else {
+            MessageToast.show("Anlagen wurden hochgeladen.")
+        }
+
+        let oParser = new DOMParser();
+        let oXmlDoc = oParser.parseFromString(sResponseRaw, "text/xml");
+
+
+        const details = Array.from(oXmlDoc.querySelectorAll("errordetail"));
+        const errorDetail: ErrorDetail[] = details.map((detail): ErrorDetail => {
+            const message = detail.querySelector("message")?.textContent ?? "";
+            const longtextUrl = detail.querySelector("longtext_url")?.textContent;
+
+            return {
+                code: detail.querySelector("code")?.textContent ?? "",
+                message: message.slice(0, 73),
+                longtextUrl: longtextUrl || message.slice(73)
+            };
+        });
+
+        let sMsgId = "";
+        let sMsgNo = "";
+
+        interface ISapLogMessage {
+            RechnungIdGjahr: string
+            Nachrichtentyp: string;
+            NachrichtenID: string;
+            Nachrichtennummer: string;
+            Nachricht: string;
+        }
+
+        var aJson: ISapLogMessage[] = [];
+
+        for (var element of errorDetail) {
+            if (element.code && element.code !== "/IWBEP/CX_MGW_BUSI_EXCEPTION") {
+                [sMsgId, sMsgNo] = element?.code.split("/");
+                const sLongtextMessageV4 = element.longtextUrl?.match(/MESSAGE_V4='([^']*)'/)?.[1] ?? "";
+                const sLongtextMessage   = element.longtextUrl ?? "";   
+                var messageError = element?.message ?? "";
+                aJson.push({
+                    RechnungIdGjahr: sLongtextMessageV4 || sLongtextMessage,
+                    Nachrichtentyp: "E",
+                    NachrichtenID: sMsgId,
+                    Nachrichtennummer: sMsgNo,
+                    Nachricht: messageError
+                });
+            }
+        }
+
+        const aColumns = [
+            {
+                label: "RechnungIdGjahr",
+                property: "RechnungIdGjahr",
+                type: EdmType.String
+            },
+            {
+                label: "Nachrichtentyp",
+                property: "Nachrichtentyp",
+                type: EdmType.String
+            },
+            {
+                label: "Nachrichten-ID",
+                property: "NachrichtenID",
+                type: EdmType.String
+            },
+            {
+                label: "Nachrichtennummer",
+                property: "Nachrichtennummer",
+                type: EdmType.String
+            },
+            {
+                label: "Fehlermeldung",
+                property: "Nachricht",
+                type: EdmType.String
+            }
+        ];
+
+        const oSettings = {
+            workbook: {
+                columns: aColumns,
+                context: {
+                    application: "SAPUI5 Error Log Exporter",
+                    version: "1.0"
+                }
+            },
+            dataSource: aJson,
+            fileName: "Fehlerprotokoll.xlsx",
+            worker: false
+        };
+
+        const oSheet = new Spreadsheet(oSettings);
+
+        oSheet.build().then(function () {
+            MessageToast.show("Exported excel data successfully ...");
+        }).finally(function () {
+            oSheet.destroy();
+        });
+
+        this.byId("list").removeSelections(true);
+        this.handleRefresh();
+        this.oPopover.close();
+        this.aSelectedItems = [];
+        this.byId("idFooterStapelOngoingBtn").setProperty("visible", false);
+        this.byId("page").setShowFooter(false);
+    }
+
+
+    public handleRefresh(): void {
+        this.getOwnerComponent().getModel().refresh(true)
+    }
+
+    public handleMassUpdateOngoingPressed(): void {
+
+    }
+
+    public countSelectedItems(selctedIte: string): void {
+        this.oViewData.TotalSelectedItems = selctedIte
+    }
+}

@@ -1,0 +1,110 @@
+<mvc:View controllerName="com.lhm.d4f.mmattachmentupload.controller.Main"
+    xmlns:mvc="sap.ui.core.mvc" displayBlock="true"
+    xmlns:semantic="sap.f.semantic" 
+    xmlns:fb="sap.ui.comp.filterbar"
+    xmlns:core="sap.ui.core"
+    core:require="{
+		formatter: 'com/lhm/d4f/mmattachmentupload/model/formatter'
+	}"
+    xmlns="sap.m">
+    <semantic:SemanticPage id="page" headerPinnable="true" headerExpanded="true" toggleHeaderOnTitleClick="true">
+            <semantic:titleHeading>
+                <Title text="{i18n>title}" level="H2" />
+            </semantic:titleHeading>
+            <semantic:headerContent>
+                <fb:FilterBar id="filterbar" search="onSearch" filterChange="onFilterChange" showGoOnFB="false" persistencyKey="myPersKey" useToolbar="false">
+                    <fb:filterGroupItems>
+                        <fb:FilterGroupItem id="filterRechnungsnummer" name="Rechnungsnummer" label="Rechnungsnummer" groupName="Group 1" visibleInFilterBar="true">
+                            <fb:control>
+                                  <Input name="Rechnungsnummer" change="onFilter" id="filterRechnungsnummerMultiComboBox" />
+                            </fb:control>
+                        </fb:FilterGroupItem>
+                        <fb:FilterGroupItem id="filterLaufnummer" name="Laufnummer" label="Laufnummer" groupName="Group 1" visibleInFilterBar="true">
+                            <fb:control>
+                                  <Input name="Laufnummer" change="onFilter" id="filterLaufnummerMultiComboBox" />
+                            </fb:control>
+                        </fb:FilterGroupItem>
+                      
+                        <fb:FilterGroupItem id="filterBearbeiter" name="Bearbeiternummer" label="Bearbeiternummer" groupName="Group 1" visibleInFilterBar="true">
+                            <fb:control>
+                                <Input name="Bearbeiternummer" change="onFilter" id="filterBearbeiterMultiComboBox" />
+                            </fb:control>
+                        </fb:FilterGroupItem>
+                        <fb:FilterGroupItem id="filterDatumsbereich" name="Erdat" label="Datumsbereich" groupName="Group 1" visibleInFilterBar="true">
+                            <fb:control>
+                                <DateRangeSelection displayFormat="dd.MM.yyyy" placeholder=" " id="filterDatumsbereichDateRangePicker" change="onFilterCreatedOnChange" />
+                            </fb:control>
+                        </fb:FilterGroupItem>
+                    </fb:filterGroupItems>
+                </fb:FilterBar>
+            </semantic:headerContent>
+            <semantic:content>
+            <FlexBox id="contentbox" width="100%" height="100%">
+            <List id="list" items="{path:'/Rechnungen', parameters:{ operationMode: 'Client'}}" mode="MultiSelect" selectionChange="handleSelectionChange" updateFinished="onUpdateFinished">
+                   <layoutData>
+        <FlexItemData growFactor="1"/>
+    </layoutData>
+                <headerToolbar>
+                    <Toolbar>
+                        <Title text="Rechnungen (selektiert: {CountModel>/selected} von {CountModel>/total})" />
+                        <ToolbarSpacer />
+                        <Button icon="sap-icon://refresh" press="handleRefresh" />
+                    </Toolbar>
+                </headerToolbar>
+                <infoToolbar>
+                    <Toolbar>
+                        <CheckBox text="Alles markieren" select="handleSelectAll"></CheckBox>
+                    </Toolbar>
+                </infoToolbar>
+                <items>
+                    <CustomListItem class="customItemOuterPadding">
+                    <FlexBox class="customItemPadding" width="100%" alignItems="Center" justifyContent="SpaceBetween">
+                        <VBox width="8em">
+                            
+                            <HBox>
+                                <Link text="{Rechnungsnummer} {Gjahr}" press="onTitleClicked" />
+                            </HBox>
+                            <FlexBox visible="{= ${Laufnummer}.length > 0 ? true : false}">
+                                 <Label text="Laufnummer: {Laufnummer}" />
+                            </FlexBox>
+                            <FlexBox>
+                            </FlexBox>    
+                        </VBox>
+                        <VBox width="24em">
+                            <Text text="Bearbeiter: {BearbeiterText} ({Bearbeiternummer})" />
+                            <Text text="Lieferant: {LieferantText} ({LieferantNummer})" />
+                        </VBox>
+                      
+                        <VBox>
+                            <Text text="Buchungskreis: {Bukrs}" />
+                            <Text text="Betrag: {Betrag} EUR" />
+                        </VBox>
+                        <VBox alignItems="Center">
+                            <Button text="Hochladen" press=".onUploadPress($event, 'Left')"/>
+                            <FlexBox>
+                                 <Label text="Anlagen:" class="sapUiTinyMarginEnd" />
+                                <Text text="{Anlagen}" />
+                            </FlexBox>
+                        </VBox>
+
+
+                    </FlexBox>
+                    
+                    </CustomListItem>
+                </items>
+            </List>
+            </FlexBox>
+            </semantic:content>
+            <semantic:footerCustomActions>
+                <Button id="idFooterStapelOngoingBtn" visible="false" text="Verarbeitung läuft" type="Critical" press="handleMassUpdateOngoing" />
+                <Button id="idmainbutton" text="Anlage für markierte Rechnungen hochladen {CountModel>/selected}" type="Emphasized" press=".onUploadPress($event, 'Top')" />
+            </semantic:footerCustomActions>
+            <!--<semantic:footerMainAction>
+                <semantic:FooterMainAction id="idmainbutton" text="Anlage für markierte Rechnungen hochladen" press=".onUploadPress($event, 'Top')" />
+            </semantic:footerMainAction>-->
+                <!--<OverflowToolbarButton id="semantic:footerCustomActions">
+                    <Button id="idFooterStapelOngoingBtn" visible="false" text="Verarbeitung läuft" type="Critical" press="handleMassUpdateOngoing" />
+                    <Button id="idmainbutton" text="Anlage für markierte Rechnungen hochladen" type="Emphasized" press=".onUploadPress($event, 'Top')" />
+                </OverflowToolbarButton>-->
+    </semantic:SemanticPage>
+</mvc:View>

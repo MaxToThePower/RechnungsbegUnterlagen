@@ -1,0 +1,522 @@
+class ZCL_Z_MM_ATTACHMENTS_DPC_EXT definition
+  public
+  inheriting from ZCL_Z_MM_ATTACHMENTS_DPC
+  create public .
+
+public section.
+
+  methods /IWBEP/IF_MGW_APPL_SRV_RUNTIME~CREATE_STREAM
+    redefinition .
+protected section.
+
+  methods DOKUMENTARTEN_GET_ENTITYSET
+    redefinition .
+  methods RECHNUNGEN_GET_ENTITYSET
+    redefinition .
+private section.
+
+  class-methods SET_STATUS
+    importing
+      !IV_BELNR type BAPI_INCINV_FLD-INV_DOC_NO
+      !IV_GJAHR type BAPI_INCINV_FLD-FISC_YEAR
+    returning
+      value(RT_RETURN) type BAPIRET2_TAB .
+  class-methods WAIT_DB_UPDATED
+    importing
+      !IV_LOCK_ARG type EQEGRAARG optional
+      !IV_TRANS_ID type SYSUUID_X optional
+      !IV_EBELN type EKKO-EBELN optional .
+ENDCLASS.
+
+
+
+CLASS ZCL_Z_MM_ATTACHMENTS_DPC_EXT IMPLEMENTATION.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Public Method ZCL_Z_MM_ATTACHMENTS_DPC_EXT->/IWBEP/IF_MGW_APPL_SRV_RUNTIME~CREATE_STREAM
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] IV_ENTITY_NAME                 TYPE        STRING(optional)
+* | [--->] IV_ENTITY_SET_NAME             TYPE        STRING(optional)
+* | [--->] IV_SOURCE_NAME                 TYPE        STRING(optional)
+* | [--->] IS_MEDIA_RESOURCE              TYPE        TY_S_MEDIA_RESOURCE
+* | [--->] IT_KEY_TAB                     TYPE        /IWBEP/T_MGW_NAME_VALUE_PAIR(optional)
+* | [--->] IT_NAVIGATION_PATH             TYPE        /IWBEP/T_MGW_NAVIGATION_PATH(optional)
+* | [--->] IV_SLUG                        TYPE        STRING
+* | [--->] IO_TECH_REQUEST_CONTEXT        TYPE REF TO /IWBEP/IF_MGW_REQ_ENTITY_C(optional)
+* | [<---] ER_ENTITY                      TYPE REF TO DATA
+* | [!CX!] /IWBEP/CX_MGW_BUSI_EXCEPTION
+* | [!CX!] /IWBEP/CX_MGW_TECH_EXCEPTION
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD /iwbep/if_mgw_appl_srv_runtime~create_stream.
+    DATA lv_doc_type  TYPE toav0-ar_object.
+    DATA lv_object_id TYPE sapb-sapobjid.
+    DATA ls_toadt TYPE toadt.
+    DATA lt_binary_tab TYPE STANDARD TABLE OF tbl1024.
+    DATA lv_sapobject TYPE toaom-sap_object.
+    DATA lv_flength TYPE sapb-length.
+    DATA lt_belnr TYPE TABLE OF string.
+    DATA lt_return TYPE bapiret2_tab.
+    DATA lt_return_all TYPE bapiret2_tab.
+    DATA lv_name TYPE c LENGTH 60.
+
+    SPLIT iv_slug AT '|' INTO TABLE lt_belnr.
+    DATA(lv_file) = is_media_resource-value.
+
+    CALL FUNCTION 'SCMS_XSTRING_TO_BINARY'
+      EXPORTING
+        buffer     = lv_file
+      TABLES
+        binary_tab = lt_binary_tab.
+
+    DESCRIBE TABLE lt_binary_tab LINES DATA(lv_lines).
+
+    lv_flength = lv_lines * 1024.
+
+    LOOP AT lt_belnr INTO DATA(lv_belnr_str).
+      SPLIT lv_belnr_str AT '-' INTO lv_object_id lv_doc_type.
+
+      IF lv_sapobject IS INITIAL.
+        lv_sapobject = 'BUS2081'.
+      ENDIF.
+
+      IF lv_name IS INITIAL.
+        SELECT objecttext
+          INTO @lv_name
+          FROM toasp
+          WHERE language = 'D'
+           AND ar_object = @lv_doc_type.
+        ENDSELECT.
+      ENDIF.
+
+      IF sy-tabix = 1.
+        CALL FUNCTION 'ARCHIV_CREATE_TABLE'
+          EXPORTING
+            ar_object                = lv_doc_type
+            object_id                = lv_object_id
+            sap_object               = lv_sapobject
+            flength                  = lv_flength
+            filename                 = 'Rechnungsbegründende Unterlage'
+            descr                    = lv_name
+          IMPORTING
+            outdoc                   = ls_toadt
+          TABLES
+            binarchivobject          = lt_binary_tab
+          EXCEPTIONS
+            error_archiv             = 1                   " Fehler aus dem Archiv
+            error_communicationtable = 2                   " Kein Eintrag mit dieser Archiv-Id vorhanden
+            error_connectiontable    = 3                   " Keine Verknüpfungstabelle angelegt
+            error_kernel             = 4                   " Fehler aus SAP-Kernel
+            error_parameter          = 5                   " Ungültige Übergabeparameter
+            error_user_exit          = 6                   " Fehler im Anwenderfunktionsbaustein
+            error_mandant            = 7                   " Verarbeitung im falschen Mandanten
+            blocked_by_policy        = 8
+            OTHERS                   = 9.
+        IF sy-subrc <> 0.
+          MESSAGE ID sy-msgid TYPE sy-msgty NUMBER sy-msgno
+             WITH sy-msgv1 sy-msgv2 sy-msgv3 sy-msgv4.
+        ENDIF.
+      ELSE.
+        CALL FUNCTION 'ARCHIV_CONNECTION_INSERT'
+          EXPORTING
+            ar_object             = lv_doc_type
+            arc_doc_id            = ls_toadt-arc_doc_id "doc id aus erstem run
+            object_id             = lv_object_id
+            sap_object            = lv_sapobject
+          EXCEPTIONS
+            error_connectiontable = 1
+            OTHERS                = 2.
+        IF sy-subrc <> 0.
+          MESSAGE ID sy-msgid TYPE sy-msgty NUMBER sy-msgno
+             WITH sy-msgv1 sy-msgv2 sy-msgv3 sy-msgv4.
+        ENDIF.
+      ENDIF.
+
+      DATA(lv_belnr) = lv_object_id(10).
+      DATA(lv_gjahr) = lv_object_id+10(4).
+
+      lt_return = set_status(
+       iv_belnr = lv_belnr
+       iv_gjahr = CONV #( lv_gjahr ) ).
+
+      DELETE lt_return WHERE type <> 'E'.
+
+      LOOP AT lt_return ASSIGNING FIELD-SYMBOL(<fs_return>).
+        IF <fs_return>-id CP 'Z*'.
+          <fs_return>-message+73 = |{ lv_belnr }-{ lv_gjahr }|.
+        ENDIF.
+        <fs_return>-message_v4 = |{ lv_belnr }-{ lv_gjahr }|.
+      ENDLOOP.
+
+      APPEND LINES OF lt_return TO lt_return_all.
+    ENDLOOP.
+
+    IF lt_return_all IS NOT INITIAL.
+      DATA(msg_container) = CAST /iwbep/if_message_container( mo_context->get_message_container( ) ).
+
+      msg_container->add_messages_from_bapi( it_bapi_messages = lt_return_all ).
+
+      RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception
+        EXPORTING
+          message_container = msg_container.
+    ENDIF.
+
+    DATA ls_data TYPE zcl_z_mm_attachments_mpc=>ts_pdf.
+
+    ls_data-creationdate = sy-datum.
+    ls_data-creationtime = sy-timlo.
+    ls_data-filename = lv_name.
+    ls_data-vbeln = lv_object_id.
+    ls_data-value = lv_file.
+    ls_data-filesize = lv_flength.
+    ls_data-mimetype = 'application/pdf'.
+    ls_data-fileid = ls_toadt-arc_doc_id.
+
+    copy_data_to_ref(
+      EXPORTING is_data = ls_data
+      CHANGING cr_data = er_entity ).
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_Z_MM_ATTACHMENTS_DPC_EXT->DOKUMENTARTEN_GET_ENTITYSET
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] IV_ENTITY_NAME                 TYPE        STRING
+* | [--->] IV_ENTITY_SET_NAME             TYPE        STRING
+* | [--->] IV_SOURCE_NAME                 TYPE        STRING
+* | [--->] IT_FILTER_SELECT_OPTIONS       TYPE        /IWBEP/T_MGW_SELECT_OPTION
+* | [--->] IS_PAGING                      TYPE        /IWBEP/S_MGW_PAGING
+* | [--->] IT_KEY_TAB                     TYPE        /IWBEP/T_MGW_NAME_VALUE_PAIR
+* | [--->] IT_NAVIGATION_PATH             TYPE        /IWBEP/T_MGW_NAVIGATION_PATH
+* | [--->] IT_ORDER                       TYPE        /IWBEP/T_MGW_SORTING_ORDER
+* | [--->] IV_FILTER_STRING               TYPE        STRING
+* | [--->] IV_SEARCH_STRING               TYPE        STRING
+* | [--->] IO_TECH_REQUEST_CONTEXT        TYPE REF TO /IWBEP/IF_MGW_REQ_ENTITYSET(optional)
+* | [<---] ET_ENTITYSET                   TYPE        ZCL_Z_MM_ATTACHMENTS_MPC=>TT_DOKUMENTART
+* | [<---] ES_RESPONSE_CONTEXT            TYPE        /IWBEP/IF_MGW_APPL_SRV_RUNTIME=>TY_S_MGW_RESPONSE_CONTEXT
+* | [!CX!] /IWBEP/CX_MGW_BUSI_EXCEPTION
+* | [!CX!] /IWBEP/CX_MGW_TECH_EXCEPTION
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  method DOKUMENTARTEN_GET_ENTITYSET.
+
+DATA: lr_ar_object TYPE RANGE OF toasp-ar_object.
+APPEND VALUE #( sign = 'I' option = 'CP' low = '*VIM*' ) TO lr_ar_object.
+
+SELECT ar_object, objecttext
+  INTO TABLE @DATA(lt_toasp)
+  FROM toasp
+  WHERE LANGUAGE = 'D'
+   AND ar_object IN @lr_ar_object.
+
+LOOP AT lt_toasp ASSIGNING FIELD-SYMBOL(<fs>).
+  APPEND INITIAL LINE TO et_entityset ASSIGNING FIELD-SYMBOL(<out>).
+  <out>-id = <fs>-ar_object.
+  <out>-text = <fs>-objecttext.
+ENDLOOP.
+
+  endmethod.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_Z_MM_ATTACHMENTS_DPC_EXT->RECHNUNGEN_GET_ENTITYSET
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] IV_ENTITY_NAME                 TYPE        STRING
+* | [--->] IV_ENTITY_SET_NAME             TYPE        STRING
+* | [--->] IV_SOURCE_NAME                 TYPE        STRING
+* | [--->] IT_FILTER_SELECT_OPTIONS       TYPE        /IWBEP/T_MGW_SELECT_OPTION
+* | [--->] IS_PAGING                      TYPE        /IWBEP/S_MGW_PAGING
+* | [--->] IT_KEY_TAB                     TYPE        /IWBEP/T_MGW_NAME_VALUE_PAIR
+* | [--->] IT_NAVIGATION_PATH             TYPE        /IWBEP/T_MGW_NAVIGATION_PATH
+* | [--->] IT_ORDER                       TYPE        /IWBEP/T_MGW_SORTING_ORDER
+* | [--->] IV_FILTER_STRING               TYPE        STRING
+* | [--->] IV_SEARCH_STRING               TYPE        STRING
+* | [--->] IO_TECH_REQUEST_CONTEXT        TYPE REF TO /IWBEP/IF_MGW_REQ_ENTITYSET(optional)
+* | [<---] ET_ENTITYSET                   TYPE        ZCL_Z_MM_ATTACHMENTS_MPC=>TT_RECHNUNG
+* | [<---] ES_RESPONSE_CONTEXT            TYPE        /IWBEP/IF_MGW_APPL_SRV_RUNTIME=>TY_S_MGW_RESPONSE_CONTEXT
+* | [!CX!] /IWBEP/CX_MGW_BUSI_EXCEPTION
+* | [!CX!] /IWBEP/CX_MGW_TECH_EXCEPTION
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD rechnungen_get_entityset.
+
+    DATA: lr_miro_belnr  TYPE RANGE OF rbkp-belnr,
+          lv_objid       TYPE toav0-object_id,
+          lt_connections TYPE TABLE OF toav0.
+
+    FIELD-SYMBOLS: <fs> LIKE LINE OF et_entityset.
+
+    DATA: lr_belnr TYPE RANGE OF symsgv,
+          ls_belnr LIKE LINE OF lr_belnr.
+
+    SELECT belnr, gjahr, bukrs, usnam, lifnr, rmwwr, waers
+      INTO TABLE @DATA(lt_rbkp)
+      FROM rbkp
+      WHERE rbstat = 'A'.
+
+    LOOP AT lt_rbkp INTO DATA(wa).
+      ls_belnr-sign = 'I'.
+      ls_belnr-option = 'EQ'.
+      ls_belnr-low = wa-belnr.
+      APPEND ls_belnr TO lr_belnr.
+    ENDLOOP.
+*      AND belnr IN @lr_miro_belnr.
+
+    SELECT errorno, runid, msgv2
+      FROM /mxf/617d439e5e2
+      INTO TABLE @DATA(lt_miro_1)
+       WHERE msgv2 IN @lr_belnr.
+*      WHERE runid IN @lt_runids.
+*
+*    LOOP AT lt_miro INTO ls_miro WHERE msgv2 IS NOT INITIAL.
+*      APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_miro-msgv2 ) TO lr_miro_belnr.
+*    ENDLOOP.
+
+    SELECT errorno, runid, msgv2
+    INTO TABLE @DATA(lt_miro_2)
+    FROM /mxf/9b45bca07dd
+       WHERE msgv2 IN @lr_belnr.
+
+    SELECT errorno, runid, msgv2
+      INTO TABLE @DATA(lt_miro_3)
+      FROM /mxf/b53c56ec170
+       WHERE msgv2 IN @lr_belnr.
+
+    SELECT errorno, runid, msgv2
+      INTO TABLE @DATA(lt_miro_4)
+      FROM /mxf/2fe59213d71
+       WHERE msgv2 IN @lr_belnr.
+
+    SELECT errorno, runid, msgv2
+      INTO TABLE @DATA(lt_miro_5)
+      FROM /mxf/bc4b63df3a3
+       WHERE msgv2 IN @lr_belnr.
+
+    SELECT bname, name_first, name_last, name_text
+      INTO TABLE @DATA(lt_user_addr)
+      FROM user_addrp
+      FOR ALL ENTRIES IN @lt_rbkp
+      WHERE bname = @lt_rbkp-usnam.
+
+    SELECT lifnr, name1
+      INTO TABLE @DATA(lt_lfa1)
+      FROM lfa1
+      FOR ALL ENTRIES IN @lt_rbkp
+      WHERE lifnr = @lt_rbkp-lifnr.
+
+    LOOP AT lt_rbkp INTO DATA(ls_rbkp).
+      APPEND INITIAL LINE TO et_entityset ASSIGNING <fs>.
+
+      <fs>-rechnungsnummer = ls_rbkp-belnr.
+      <fs>-gjahr = ls_rbkp-gjahr.
+      <fs>-bukrs = ls_rbkp-bukrs.
+      <fs>-lieferantnummer = ls_rbkp-lifnr.
+      READ TABLE lt_lfa1 INTO DATA(ls_lfa1) WITH KEY lifnr = ls_rbkp-lifnr.
+      IF sy-subrc = 0.
+        <fs>-lieferanttext = ls_lfa1-name1.
+      ENDIF.
+      <fs>-betrag = |{ ls_rbkp-rmwwr CURRENCY = ls_rbkp-waers }|.
+      <fs>-bearbeiternummer = ls_rbkp-usnam.
+      READ TABLE lt_user_addr INTO DATA(ls_user_addr) WITH KEY bname = ls_rbkp-usnam.
+      IF sy-subrc = 0.
+        <fs>-bearbeitertext = ls_user_addr-name_text.
+      ENDIF.
+
+      CONCATENATE <fs>-rechnungsnummer <fs>-gjahr INTO lv_objid.
+      CALL FUNCTION 'ARCHIV_GET_CONNECTIONS'
+        EXPORTING
+          object_id   = lv_objid
+        TABLES
+          connections = lt_connections.
+      DELETE lt_connections WHERE ar_object NS 'VIM'.
+      DESCRIBE TABLE lt_connections LINES <fs>-anlagen.
+
+      READ TABLE lt_miro_1 INTO DATA(ls_miro_1) WITH KEY msgv2 = ls_rbkp-belnr.
+      IF sy-subrc = 0.
+        <fs>-laufnummer = ls_miro_1-runid.
+        CLEAR ls_miro_1.
+      ENDIF.
+      READ TABLE lt_miro_2 INTO DATA(ls_miro_2) WITH KEY msgv2 = ls_rbkp-belnr.
+      IF sy-subrc = 0.
+        <fs>-laufnummer = ls_miro_2-runid.
+        CLEAR ls_miro_2.
+      ENDIF.
+      READ TABLE lt_miro_3 INTO DATA(ls_miro_3) WITH KEY msgv2 = ls_rbkp-belnr.
+      IF sy-subrc = 0.
+        <fs>-laufnummer = ls_miro_3-runid.
+        CLEAR ls_miro_3.
+      ENDIF.
+      READ TABLE lt_miro_4 INTO DATA(ls_miro_4) WITH KEY msgv2 = ls_rbkp-belnr.
+      IF sy-subrc = 0.
+        <fs>-laufnummer = ls_miro_4-runid.
+        CLEAR ls_miro_4.
+      ENDIF.
+      READ TABLE lt_miro_5 INTO DATA(ls_miro_5) WITH KEY msgv2 = ls_rbkp-belnr.
+      IF sy-subrc = 0.
+        <fs>-laufnummer = ls_miro_5-runid.
+        CLEAR ls_miro_5.
+      ENDIF.
+
+    ENDLOOP.
+
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Static Private Method ZCL_Z_MM_ATTACHMENTS_DPC_EXT=>SET_STATUS
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] IV_BELNR                       TYPE        BAPI_INCINV_FLD-INV_DOC_NO
+* | [--->] IV_GJAHR                       TYPE        BAPI_INCINV_FLD-FISC_YEAR
+* | [<-()] RT_RETURN                      TYPE        BAPIRET2_TAB
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD set_status.
+
+    DATA: lv_inv_new      TYPE bapi_incinv_fld-inv_doc_no,
+          lt_return       TYPE bapiret2_tab,
+          lv_external_key TYPE zsign_external_key,
+          lv_ebeln        TYPE ebeln.
+
+    CALL FUNCTION 'BAPI_INCOMINGINVOICE_CHANGE'
+      EXPORTING
+        invoicedocnumber     = iv_belnr
+        fiscalyear           = iv_gjahr
+        invoice_doc_status   = 'B'
+      IMPORTING
+        invoicedocnumber_new = lv_inv_new
+      TABLES
+        return               = rt_return.
+
+    IF rt_return IS INITIAL.
+
+      CALL FUNCTION 'BAPI_TRANSACTION_COMMIT'
+        EXPORTING
+          wait = 'X'.
+
+      SELECT belnr, gjahr, buzei, ebeln
+        INTO TABLE @DATA(lt_rseg)
+        FROM rseg
+        WHERE belnr = @iv_belnr
+        AND gjahr = @iv_gjahr.
+
+      LOOP AT lt_rseg INTO DATA(ls_rseg).
+        wait_db_updated(
+          EXPORTING
+            iv_ebeln    = ls_rseg-ebeln
+        ).
+
+      ENDLOOP.
+
+
+      "Prüfen, ob das Dokument in der Z-Tabelle zum unterzeichnen bereit ist
+      CONCATENATE '001' iv_belnr iv_gjahr INTO lv_external_key.
+
+      DO 30 TIMES.
+        SELECT id INTO @DATA(lv_id) FROM zsign_document
+          WHERE external_key = @lv_external_key.
+        ENDSELECT.
+
+        IF lv_id IS NOT INITIAL.
+          EXIT.
+        ELSE.
+          WAIT UP TO 1 SECONDS.
+        ENDIF.
+      ENDDO.
+
+    ENDIF.
+
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Static Private Method ZCL_Z_MM_ATTACHMENTS_DPC_EXT=>WAIT_DB_UPDATED
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] IV_LOCK_ARG                    TYPE        EQEGRAARG(optional)
+* | [--->] IV_TRANS_ID                    TYPE        SYSUUID_X(optional)
+* | [--->] IV_EBELN                       TYPE        EKKO-EBELN(optional)
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD wait_db_updated.
+    DATA lv_lock_number TYPE sy-tabix.
+    DATA lt_lock TYPE STANDARD TABLE OF seqg3.
+
+    " Convert purchase order document
+    DATA(lv_ebeln) = CONV ebeln( |{ iv_ebeln ALPHA = IN }| ).
+
+    " Check if all impacted data committed and changes available in DB
+    DO 30 TIMES.
+      " try to lock/unlock PO
+      IF iv_ebeln IS NOT INITIAL.
+
+        SELECT SINGLE ebeln INTO @DATA(dummy) FROM ekko WHERE ebeln = @lv_ebeln.
+        IF sy-subrc <> 0.
+          WAIT UP TO 1 SECONDS.
+          CONTINUE.
+        ENDIF.
+
+        " Enqueue purchase order document
+        CALL FUNCTION 'ENQUEUE_EMEKKOE'
+          EXPORTING
+            mode_ekko      = 'E'
+            mode_ekpo      = 'E'
+            ebeln          = lv_ebeln
+          EXCEPTIONS
+            foreign_lock   = 1
+            system_failure = 2
+            OTHERS         = 3.
+        IF sy-subrc <> 0.
+          WAIT UP TO 1 SECONDS.
+          CONTINUE.
+        ENDIF.
+
+        " Dequeue the purchase order document
+        CALL FUNCTION 'DEQUEUE_EMEKKOE' ##ARG_OK
+          EXPORTING
+            ebeln          = lv_ebeln
+          EXCEPTIONS
+            foreign_lock   = 1
+            system_failure = 2
+            OTHERS         = 3.
+        IF sy-subrc <> 0.
+          WAIT UP TO 1 SECONDS.
+          CONTINUE.
+        ENDIF.
+
+      ENDIF.
+
+      " check if there are entries in the lock table still
+      IF iv_lock_arg IS NOT INITIAL.
+        CLEAR: lv_lock_number, lt_lock[].
+        DATA(lv_lock_arg) = |{ sy-mandt }{ lv_ebeln }*|.
+        CALL FUNCTION 'ENQUEUE_READ'
+          EXPORTING
+            garg                  = CONV seqg3-garg( lv_lock_arg )
+          IMPORTING
+            number                = lv_lock_number
+          TABLES
+            enq                   = lt_lock
+          EXCEPTIONS
+            communication_failure = 1
+            system_failure        = 2
+            OTHERS                = 3.
+        IF sy-subrc <> 0 .
+          WAIT UP TO 1 SECONDS.
+          CONTINUE.
+        ENDIF.
+
+        IF lv_lock_number <> 0.
+          WAIT UP TO 1 SECONDS.
+          CONTINUE.
+        ENDIF.
+      ENDIF.
+
+      " wait till update process is finished
+  "    DATA(lv_trans_id) = COND #( WHEN iv_trans_id IS INITIAL THEN mv_trans_id
+  "                               ELSE iv_trans_id ).
+
+      SELECT SINGLE vbtransid INTO @DATA(lv_trans_id_after) FROM vbhdr WHERE vbtransid = @iv_trans_id.
+      IF sy-subrc = 0.
+        WAIT UP TO 1 SECONDS.
+        CONTINUE.
+      ENDIF.
+      " do not wait any more
+      EXIT.
+    ENDDO.
+  ENDMETHOD.
+ENDCLASS.
